@@ -1,0 +1,86 @@
+import io, json, time, urllib.parse
+from datetime import datetime, timezone
+import requests
+from bs4 import BeautifulSoup
+from PIL import Image
+from sentence_transformers import SentenceTransformer, util
+
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+      "Accept-Language": "de-DE,de;q=0.9"}
+MAX = 30
+
+def laden(pfad, std):
+    try:
+        return json.load(open(pfad, encoding="utf-8"))
+    except Exception:
+        return std
+
+def vinted(begriff):
+    s = requests.Session(); s.headers.update(UA)
+    s.get("https://www.vinted.de/", timeout=20)
+    r = s.get("https://www.vinted.de/api/v2/catalog/items", timeout=20,
+              params={"search_text": begriff, "order": "newest_first", "per_page": MAX})
+    r.raise_for_status()
+    out = []
+    for i in r.json().get("items", []):
+        p = i.get("price")
+        if isinstance(p, dict): p = p.get("amount")
+        out.append(dict(id="v" + str(i["id"]), site="Vinted", titel=i.get("title", ""),
+                        preis=f"{p} €" if p else "", url=i.get("url", ""),
+                        bild=(i.get("photo") or {}).get("url")))
+    return out
+
+def kleinanzeigen(begriff):
+    r = requests.get("https://www.kleinanzeigen.de/s-" + urllib.parse.quote(begriff) + "/k0",
+                     headers=UA, timeout=20)
+    r.raise_for_status()
+    out = []
+    for a in BeautifulSoup(r.text, "html.parser").select("article.aditem")[:MAX]:
+        link, img = a.select_one("a[href*='/s-anzeige/']"), a.select_one("img")
+        preis = a.select_one("[class*='price']")
+        if not link or not img: continue
+        out.append(dict(id="k" + (a.get("data-adid") or link["href"]), site="Kleinanzeigen",
+                        titel=link.get_text(strip=True), preis=preis.get_text(strip=True) if preis else "",
+                        url="https://www.kleinanzeigen.de" + link["href"], bild=img.get("src")))
+    return out
+
+def main():
+    auf = laden("auftraege.json", {}).get("auftraege", [])
+    funde, gesehen = laden("funde.json", {}), set(laden("gesehen.json", []))
+    if not auf:
+        print("Keine Aufträge."); return
+    bild_m = SentenceTransformer("clip-ViT-B-32")
+    text_m = SentenceTransformer("sentence-transformers/clip-ViT-B-32-multilingual-v1")
+    jetzt = datetime.now(timezone.utc).isoformat()
+    for a in auf:
+        name = a["name"]
+        t = text_m.encode(a["bildbeschreibung"], convert_to_tensor=True)
+        schwelle = a.get("schwelle", 0.24)
+        liste = funde.get(name, [])
+        for b in a["suchbegriffe"]:
+            for quelle in (vinted, kleinanzeigen):
+                try:
+                    items = quelle(b)
+                except Exception as e:
+                    print("Fehler", quelle.__name__, b, e); continue
+                print(quelle.__name__, b, len(items), "Anzeigen")
+                for it in items:
+                    key = name + "|" + it["id"]
+                    b_url = it.get("bild") or ""
+                    if key in gesehen or not b_url.startswith("http"): continue
+                    gesehen.add(key)
+                    try:
+                        img = Image.open(io.BytesIO(requests.get(b_url, headers=UA, timeout=20).content)).convert("RGB")
+                        score = float(util.cos_sim(bild_m.encode(img, convert_to_tensor=True), t))
+                    except Exception:
+                        continue
+                    if score >= schwelle:
+                        it.update(score=round(score, 3), gefunden=jetzt)
+                        liste.insert(0, it)
+                time.sleep(2)
+        funde[name] = liste[:200]
+    funde = {k: v for k, v in funde.items() if k in {a["name"] for a in auf}}
+    json.dump(funde, open("funde.json", "w", encoding="utf-8"), ensure_ascii=False)
+    json.dump(sorted(gesehen)[-20000:], open("gesehen.json", "w"))
+
+main()
