@@ -1,3 +1,21 @@
 {
- "auftraege": []
+ "auftraege": [
+  {
+   "name": "Monster High Dolls",
+   "suchbegriffe": [
+    "Monster High",
+    "Monster High Puppe",
+    "Monster High Puppen Konvolut",
+    "Puppen Konvolut",
+    "Barbie Konvolut",
+    "Puppen Kiste",
+    "Puppen Sammlung",
+    "Puppen Sammlungsauflösung",
+    "Puppen Paket",
+    "Mädchen Spielzeug Konvolut"
+   ],
+   "bildbeschreibung": "eine Monster High Puppe mit bunten Haaren und auffälliger Kleidung, Oder mehrere Monster High Puppen",
+   "schwelle": 0.24
+  }
+ ]
 }
