@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fundgrube</title>
+<style>
+:root{color-scheme:light dark;--bg:#faf6fb;--fg:#2a1633;--mut:#7a6584;--card:#fff;--ak:#b3207f;--ln:#e6d8ea}
+@media(prefers-color-scheme:dark){:root{--bg:#1a1020;--fg:#f3e8f6;--mut:#a791b0;--card:#26172e;--ak:#ff5cb8;--ln:#3a2745}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 40px}
+header{position:sticky;top:0;background:var(--bg);padding:12px;border-bottom:1px solid var(--ln);z-index:2}
+h1{margin:0 0 8px;font:700 22px Georgia,serif}
+#chips{display:flex;gap:8px;overflow-x:auto}
+button,input,textarea{font:inherit;color:inherit}
+.chip,.btn{border:1px solid var(--ln);background:var(--card);border-radius:999px;padding:8px 14px;white-space:nowrap;cursor:pointer}
+.chip.on,.btn.pri{background:var(--ak);border-color:var(--ak);color:#fff}
+main{padding:12px;display:grid;gap:10px;max-width:700px;margin:auto}
+.card{display:flex;gap:12px;background:var(--card);border:1px solid var(--ln);border-radius:10px;overflow:hidden;color:inherit;text-decoration:none}
+.card img{width:110px;height:110px;object-fit:cover;flex:none;background:var(--ln)}
+.card div{padding:8px 8px 8px 0;min-width:0}.card b{display:block;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.card small{color:var(--mut)}.neu{color:var(--ak);font-weight:700}
+.leer{color:var(--mut);padding:20px 4px}
+form{display:grid;gap:8px;background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:12px}
+input,textarea{width:100%;padding:10px;border:1px solid var(--ln);border-radius:8px;background:var(--bg)}
+.zeile{display:flex;gap:8px;flex-wrap:wrap}
+</style></head><body>
+<header><h1>Fundgrube</h1><div id="chips"></div></header>
+<main id="m"></main>
+<script>
+const $=s=>document.querySelector(s);
+const owner=location.hostname.split('.')[0],repo=location.pathname.split('/')[1]||'puppen-finder';
+const api=`https://api.github.com/repos/${owner}/${repo}/contents/auftraege.json`;
+let auf=[],funde={},aktiv=null,formAuf=false;
+const ls={get:k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+const letzter=ls.get('besuch');
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+
+async function laden(){
+  try{auf=(await(await fetch('auftraege.json?t='+Date.now())).json()).auftraege||[]}catch(e){auf=[]}
+  try{funde=await(await fetch('funde.json?t='+Date.now())).json()}catch(e){funde={}}
+  aktiv=auf[0]&&auf[0].name;zeige();ls.set('besuch',new Date().toISOString());
+}
+async function speichern(){
+  let k=ls.get('tok');
+  if(!k){k=(prompt('GitHub-Zugangsschlüssel einfügen (nur einmal nötig):')||'').trim();if(!k)throw new Error('Kein Schlüssel');ls.set('tok',k)}
+  const h={Authorization:'Bearer '+k,Accept:'application/vnd.github+json'};
+  const r=await fetch(api,{headers:h});let sha;
+  if(r.ok)sha=(await r.json()).sha;
+  const body={message:'Aufträge geändert',sha,content:btoa(unescape(encodeURIComponent(JSON.stringify({auftraege:auf},null,1))))};
+  const p=await fetch(api,{method:'PUT',headers:h,body:JSON.stringify(body)});
+  if(!p.ok){if(p.status==401||p.status==403||p.status==404)ls.set('tok','');throw new Error('GitHub antwortet mit '+p.status)}
+}
+function zeige(){
+  const c=$('#chips');c.innerHTML='';
+  auf.forEach(a=>{const b=el('button','chip'+(a.name==aktiv&&!formAuf?' on':''),a.name);b.onclick=()=>{aktiv=a.name;formAuf=false;zeige()};c.append(b)});
+  const n=el('button','chip'+(formAuf?' on':''),'+ Neuer Auftrag');n.onclick=()=>{formAuf=true;zeige()};c.append(n);
+  const m=$('#m');m.innerHTML='';
+  if(formAuf)return formular(m);
+  if(!aktiv){m.append(el('p','leer','Noch kein Auftrag. Tippe oben auf „+ Neuer Auftrag“.'));return}
+  const liste=funde[aktiv]||[];
+  if(!liste.length)m.append(el('p','leer','Noch keine Funde. Neue Aufträge werden innerhalb weniger Minuten zum ersten Mal durchsucht, danach alle 3 Stunden.'));
+  liste.forEach(f=>{
+    const a=el('a','card');a.href=f.url;a.target='_blank';a.rel='noopener';
+    const i=el('img');i.loading='lazy';i.src=f.bild;
+    const d=el('div');const b=el('b',null,f.titel);
+    const s=el('small',null,[f.preis,f.site].filter(Boolean).join(' · '));
+    if(!letzter||f.gefunden>letzter)s.prepend(el('span','neu','NEU '));
+    d.append(b,s);a.append(i,d);m.append(a)});
+  const x=el('button','btn','Auftrag „'+aktiv+'“ löschen');x.onclick=loeschen;m.append(x);
+}
+function formular(m){
+  const f=el('form');
+  f.innerHTML='<input id="n" placeholder="Name, z. B. Hot Wheels" required><textarea id="s" rows="3" placeholder="Suchwörter, durch Komma getrennt, z. B. Hot Wheels, Spielzeugautos Konvolut" required></textarea><textarea id="b" rows="2" placeholder="Was soll auf den Fotos zu sehen sein? z. B. ein Hot-Wheels-Auto" required></textarea>';
+  const s=el('button','btn pri','Auftrag speichern');s.type='submit';f.append(s);
+  f.onsubmit=async e=>{e.preventDefault();
+    const neu={name:$('#n').value.trim(),suchbegriffe:$('#s').value.split(',').map(x=>x.trim()).filter(Boolean),bildbeschreibung:$('#b').value.trim(),schwelle:0.24};
+    if(auf.some(a=>a.name==neu.name))return alert('Diesen Namen gibt es schon.');
+    auf.push(neu);s.textContent='Speichert …';
+    try{await speichern();aktiv=neu.name;formAuf=false;zeige()}catch(err){auf.pop();s.textContent='Auftrag speichern';alert('Speichern fehlgeschlagen: '+err.message)}};
+  m.append(f);
+}
+async function loeschen(){
+  if(!confirm('Auftrag „'+aktiv+'“ löschen?'))return;
+  const alt=auf;auf=auf.filter(a=>a.name!=aktiv);
+  try{await speichern();aktiv=auf[0]&&auf[0].name;zeige()}catch(err){auf=alt;alert('Löschen fehlgeschlagen: '+err.message)}
+}
+laden();
+</script></body></html>
